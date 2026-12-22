@@ -2,6 +2,8 @@
 
 # Decision-Bench
 
+**[Accepted at ICLR 2027](#citation)**
+
 A frontier benchmark for data-driven decisions. Decision-Bench measures whether an AI agent
 can do a company's real analytical work on its data warehouse: investigate, compute, and then
 **act**.
@@ -282,14 +284,17 @@ storefront's quotes are priced off another's, so the task has nothing to find.
 
 ## Citation
 
-The paper describes the benchmark under its research name, Argo-Bench.
+The paper, to appear at ICLR 2027, describes the benchmark under its
+research name, Argo-Bench.
 
 ```bibtex
-@article{tomitsuka2026argobench,
-  title   = {Argo-Bench: Evaluating Data Agents on Enterprise-Scale Workflows},
-  author  = {Tomitsuka, Gabriel and Raayatsanati, Arman and Xing, Emma and Gand, Duke and Ma, Joseph J},
-  journal = {arXiv preprint arXiv:2610.02122},
-  year    = {2026}
+@inproceedings{tomitsuka2026argobench,
+  title     = {Argo-Bench: Evaluating Data Agents on Enterprise-Scale Workflows},
+  author    = {Tomitsuka, Gabriel and Raayatsanati, Arman and Xing, Emma and Gand, Duke and Ma, Joseph J},
+  booktitle = {The Fifteenth International Conference on Learning Representations},
+  year      = {2027},
+  note      = {To appear},
+  url       = {https://arxiv.org/abs/2610.02122}
 }
 ```
 
