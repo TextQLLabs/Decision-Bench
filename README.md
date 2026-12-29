@@ -159,7 +159,7 @@ comma-separated ids), `solver` (`agent` or `reference`), `engine`, `database`, `
 | setting | value |
 | --- | --- |
 | harness | Inspect AI 0.3.263, reference agent, one sample per question, one epoch |
-| limits | 3,600 s wall clock and 500 model turns per question |
+| limits | 14,400 s (240 minutes) wall clock and 500 model turns per question |
 | `run_python` | 900 s per cell, 30,000 characters of output per cell |
 | `run_sql` | 300 s per query, 50-row preview, up to 1,000,000 rows saved; BigQuery scans capped at 20 GiB per query |
 | models | `rungs.json`: 12 models, each at every reasoning-effort rung it supports except `max` and the no-thinking floors |
