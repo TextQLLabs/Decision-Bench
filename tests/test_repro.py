@@ -228,6 +228,39 @@ def test_synced_kernel_timeout_replaces_the_container(tmp_path):
         kernel.close()
 
 
+@pytest.mark.parametrize("ending", ["import time; time.sleep(30)", "import os; os._exit(1)"],
+                         ids=["timeout", "crash"])
+def test_synced_kernel_keeps_filings_of_a_cell_that_never_replies(tmp_path, ending):
+    """Filings made before a cell is killed count, as they do with the local sandbox, and
+    the interpreter that replaces it knows about them."""
+    host = tmp_path / "host"
+    host.mkdir()
+    for name in ("mission_control.py", "mission_control_plumbing.py"):
+        (host / name).write_bytes((REPO / "decision_bench" / "console" / name).read_bytes())
+
+    def launch(name):   # a container starts with an empty disk
+        box = tmp_path / name
+        box.mkdir()
+        return ["/bin/sh", "-c", f"cd '{box}' && exec '{sys.executable}' '{KERNEL}'"]
+
+    kernel = SyncedKernel(host, {"KERNEL_LOG": str(tmp_path / "k")}, 5, 30_000, "t",
+                          launch=launch, stop=lambda name: None)
+    console = ("from mission_control import MissionControl, Reason\n"
+               "mc = MissionControl()\n")
+    try:
+        kernel.execute(console + "mc.ban_customers([101], reason=Reason.PROMO_FARMING)\n"
+                       "import time; time.sleep(1)\n" + ending)
+        journal = host / "mission_control_actions.jsonl"
+        assert len(journal.read_text().splitlines()) == 1
+        reply = kernel.execute(console + "mc.ban_customers([102], reason=Reason.PROMO_FARMING)\n"
+                               "print(mc.summary())")
+        assert "2 decision(s) in 2 action(s)" in reply
+        filed = [json.loads(line) for line in journal.read_text().splitlines()]
+        assert [f["payload"]["items"][0]["customer_id"] for f in filed] == [101, 102]
+    finally:
+        kernel.close()
+
+
 def test_reference_modules():
     """Every reference solution names a question, and each of its calls is well formed on
     both engines: a known tool, a single read-only statement, Python that compiles."""
