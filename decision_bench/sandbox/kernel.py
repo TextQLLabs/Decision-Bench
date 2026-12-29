@@ -16,6 +16,9 @@ A kernel in a container has no filesystem in common with the host, so files trav
 protocol itself (`decision_bench.servers.python.SyncedKernel`): a request may carry ``files``
 (relative path -> base64 content) written before the cell runs, and ``journal_from`` (a byte
 offset) asks for what the Mission Control journal gained since, returned as ``journal``.
+While the cell runs, what the journal gains is also sent ahead in lines marked ``partial``:
+a cell that is killed never replies, and its filings would otherwise be lost with the
+container.
 """
 
 from __future__ import annotations
@@ -29,10 +32,13 @@ import json
 import linecache
 import os
 import sys
+import threading
 import traceback
 
 LOG_FILE = os.environ.get("KERNEL_LOG", "kernel.log")
 JOURNAL = "mission_control_actions.jsonl"
+#: How often a running cell's new filings are sent ahead of its reply.
+JOURNAL_POLL_S = 0.2
 
 
 def _cell_frames(tb):
@@ -107,6 +113,30 @@ def journal_since(offset: int) -> tuple[str, int]:
     return data.decode("utf-8", "replace"), offset + len(data)
 
 
+class JournalFeed:
+    """Sends what the journal gains while a cell runs, one ``partial`` line at a time."""
+
+    def __init__(self, replies, request_id, offset: int) -> None:
+        self.replies, self.request_id, self.offset = replies, request_id, offset
+        self._done = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def _run(self) -> None:
+        while not self._done.wait(JOURNAL_POLL_S):
+            gained, offset = journal_since(self.offset)
+            if gained:
+                self.replies.write(json.dumps({"id": self.request_id, "partial": True,
+                                               "journal": gained, "journal_to": offset}) + "\n")
+                self.offset = offset
+
+    def finish(self) -> tuple[str, int]:
+        """Stop, and return what is still unsent for the cell's own reply."""
+        self._done.set()
+        self._thread.join()
+        return journal_since(self.offset)
+
+
 def main() -> int:
     requests = os.fdopen(os.dup(0), "r", encoding="utf-8")
     replies = os.fdopen(os.dup(1), "w", encoding="utf-8", buffering=1)
@@ -134,14 +164,16 @@ def main() -> int:
             continue
         count += 1
         write_files(request.get("files"))
+        feed = (JournalFeed(replies, request.get("id"), int(request["journal_from"]))
+                if "journal_from" in request else None)
         buffer = io.StringIO()
         with contextlib.redirect_stdout(buffer), contextlib.redirect_stderr(buffer):
             error = run_cell(str(request.get("code") or ""), namespace, f"<cell {count}>")
         with contextlib.suppress(Exception):
             sys.stdout.flush()
         reply = {"id": request.get("id"), "output": buffer.getvalue(), "error": error}
-        if "journal_from" in request:
-            reply["journal"], reply["journal_to"] = journal_since(int(request["journal_from"]))
+        if feed is not None:
+            reply["journal"], reply["journal_to"] = feed.finish()
         replies.write(json.dumps(reply, default=str) + "\n")
     return 0
 

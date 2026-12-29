@@ -15,8 +15,9 @@ server and the model provider hold. Where it runs is the ``--backend``:
 
 A container shares no filesystem with the host, so `SyncedKernel` sends the working
 directory's new files (the console, ``results/*.parquet`` from ``run_sql``) with each cell
-and brings back what the Mission Control journal gained. The journal in the host's working
-directory is the run's record of what it filed, whatever the backend.
+and brings back what the Mission Control journal gained, while the cell runs as well as when
+it ends. The journal in the host's working directory is the run's record of what it filed,
+whatever the backend and however the cell ended.
 """
 
 from __future__ import annotations
@@ -35,6 +36,7 @@ import string
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -162,7 +164,8 @@ class SyncedKernel(Kernel):
 
     ``launch(name)`` returns the command that attaches to a fresh interpreter called
     ``name`` (creating its container or pod first if need be); ``stop(name)`` removes it.
-    A restarted interpreter is a new container, so everything is sent to it again.
+    A restarted interpreter is a new container, so everything is sent to it again, the
+    journal included: the console reads it to say what the run has filed so far.
     """
 
     NOT_SENT = frozenset({JOURNAL, "kernel.log"})
@@ -175,10 +178,11 @@ class SyncedKernel(Kernel):
         self.name = ""
         self._sent: dict[str, tuple[int, int]] = {}
         self._journal_at = 0
+        self._send_journal = False
 
     def _start(self) -> None:
         self.name = f"{self.prefix}-{self._starts + 1}"
-        self._sent, self._journal_at = {}, 0
+        self._sent, self._journal_at, self._send_journal = {}, 0, True
         try:
             self.argv = self.launch(self.name)
         except Exception:
@@ -199,14 +203,35 @@ class SyncedKernel(Kernel):
                 self._sent[rel] = key
         return out
 
-    def _roundtrip(self, request: dict, timeout_s: float) -> dict | None:
-        request = {**request, "files": self._changed(), "journal_from": self._journal_at}
-        reply = super()._roundtrip(request, timeout_s)
-        if reply and reply.get("journal"):
+    def _keep(self, reply: dict) -> None:
+        """Append the filings a reply carries to the host's journal."""
+        if reply.get("journal"):
             with open(self.cwd / JOURNAL, "a", encoding="utf-8") as handle:
                 handle.write(reply["journal"])
-        if reply and "journal_to" in reply:
+        if "journal_to" in reply:
             self._journal_at = int(reply["journal_to"])
+
+    def _read(self, timeout_s: float) -> dict | None:
+        """The next full reply, keeping the filings sent ahead of it."""
+        deadline = time.monotonic() + timeout_s
+        while True:
+            reply = super()._read(max(0.0, deadline - time.monotonic()))
+            if not reply or not reply.get("partial"):
+                return reply
+            self._keep(reply)
+
+    def _roundtrip(self, request: dict, timeout_s: float) -> dict | None:
+        files = self._changed()
+        journal = self.cwd / JOURNAL
+        if self._send_journal and journal.is_file():
+            filed = journal.read_bytes()
+            files[JOURNAL] = base64.b64encode(filed).decode("ascii")
+            self._journal_at = len(filed)
+        self._send_journal = False
+        reply = super()._roundtrip({**request, "files": files,
+                                    "journal_from": self._journal_at}, timeout_s)
+        if reply:
+            self._keep(reply)
         return reply
 
     def _remove(self) -> None:
